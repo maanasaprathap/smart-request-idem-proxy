@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"os"
 	"time"
-
+	"github.com/joho/godotenv"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -40,18 +40,39 @@ type CachedResponse struct {
 }
 
 func main() {
-	redisAddr := getEnv("REDIS_ADDR", "localhost:6379")
+	err := godotenv.Load(".env")
+	if err != nil {
+		log.Println("Error loading .env file:", err)
+	}
 
-	rdb = redis.NewClient(&redis.Options{
-		Addr: redisAddr,
-	})
+	log.Println("Loaded REDIS_ADDR:", os.Getenv("REDIS_ADDR"))
+
+	redisAddr := getEnv("REDIS_ADDR", "")
+	if redisAddr == "" {
+		log.Fatal("REDIS_ADDR environment variable not set")
+	}
+
+	// ✅ Parse rediss:// URL (required for Upstash)
+	opt, err := redis.ParseURL(redisAddr)
+	if err != nil {
+		log.Fatalf("Failed to parse Redis URL: %v", err)
+	}
+
+	rdb = redis.NewClient(opt)
+
+	// ✅ Test connection
+	_, err = rdb.Ping(ctx).Result()
+	if err != nil {
+		log.Fatalf("Failed to connect to Redis: %v", err)
+	}
 
 	http.HandleFunc("/process", handler)
 
-	log.Println("🚀 Idempotency Proxy running on :8080")
-	log.Fatal(http.ListenAndServe(":8080", nil))
-}
+	port := getEnv("PORT", "8080")
 
+   log.Println("🚀 Idempotency Proxy running on :" + port)
+   log.Fatal(http.ListenAndServe(":"+port, nil))
+}
 func handler(w http.ResponseWriter, r *http.Request) {
 	idemKey := r.Header.Get("Idempotency-Key")
 	if idemKey == "" {
@@ -97,7 +118,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 
 	responseBytes, _ := json.Marshal(response)
 
-	// Store final value
+	// Store final value with TTL
 	rdb.Set(ctx, redisKey, responseBytes, time.Second*ttlSeconds)
 
 	w.WriteHeader(response.Status)
